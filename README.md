@@ -67,9 +67,22 @@ You cannot change your own access, so you can never lock yourself out.
 
 ---
 
-## Updating the app later
+## Updating the app later (without losing data)
 
-Change a file on GitHub (or upload a new version). Vercel redeploys on its own within a minute or two. Your data stays in Supabase, so updates never erase notes.
+Your data (clients, notes, users, uploaded files) lives in Supabase. The app code lives on Vercel. Putting a new version of the app on Vercel never touches your data.
+
+Each update comes as a small bundle:
+
+1. **A database script** (an `update-N` file in the `supabase` folder). You run it once in Supabase, in the SQL Editor. These scripts only add things and never delete or rewrite your data.
+2. **App files.** Upload them to your GitHub repository (Add file, then Upload files, then Commit changes). Vercel redeploys on its own within a minute or two.
+
+Always do them in that order: database script first, then the app files. Before a database update, export your tables as CSV from the Supabase Table Editor, because the free Supabase plan has no automatic backups.
+
+For a brand-new project, run `supabase/schema.sql` first, then every `update-N` file in number order.
+
+## What is in each update
+
+- **Update 1** (`supabase/update-1-history-and-logs.sql`): Version History with Restore This Version on every note (Admin and Can Edit only), and a Logs screen for admins.
 
 ## Troubleshooting
 
