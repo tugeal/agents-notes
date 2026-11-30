@@ -21,7 +21,8 @@ export default function Toasts() {
   );
 
   if (!list.length || typeof document === 'undefined') return null;
-  const host = document.querySelector('dialog[open]') || document.body;
+  const open = document.querySelectorAll('dialog[open]');
+  const host = open.length ? open[open.length - 1] : document.body;
   return createPortal(
     <div id="toasts" role="status">
       {list.map((t) => (

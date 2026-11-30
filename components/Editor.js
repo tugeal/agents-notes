@@ -69,12 +69,10 @@ export default function Editor({ note, client, me, onSave, onClose }) {
     const ok = await onSave({ title: t, special_notes: sp.trim(), blocks: cleaned }, note);
     setBusy((n) => n - 1);
     if (!ok) return;
-    // Delete files that were removed from the note.
+    // Files uploaded in this session but removed again before saving are not used anywhere, so clean them up.
+    // Files from earlier versions are kept, so Version History can still show them.
     const keep = new Set(cleaned.map((b) => b.p).filter(Boolean));
-    const gone = [...(note ? note.blocks || [] : []).map((b) => b.p), ...fresh.current].filter(
-      (p) => p && !keep.has(p)
-    );
-    removeMedia([...new Set(gone)]);
+    removeMedia(fresh.current.filter((p) => !keep.has(p)));
     onClose();
   }
 

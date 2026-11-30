@@ -153,8 +153,8 @@ h2{font-size:22px}
 .fl .in{margin-top:6px}
 .row2{display:flex;gap:8px}
 .who{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.acts2{display:flex;gap:8px}
-.acts2 button{flex:1}
+.acts2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.acts2 .wide{grid-column:1/-1}
 .ul{display:flex;flex-direction:column;gap:8px}
 .ur{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:12px}
 .ur>div{min-width:0}
@@ -165,3 +165,25 @@ h2{font-size:22px}
 .h1in[readonly]{cursor:default}
 .h1in[readonly]:hover{border-color:transparent;background:transparent}
 .empty b{display:block}
+
+/* ---- update 1: version history and logs ---- */
+.sm{padding:4px 10px;font-size:13px;line-height:1.3}
+.mrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#hd2,#lg2{width:min(680px,calc(100% - 24px))}
+.vr{border:1px solid var(--line);border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:10px}
+.vh{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.vt{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tag{font-size:12px;font-weight:500;color:var(--mute);background:var(--soft);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+.tag.now{color:var(--acc-d);background:var(--acc-s);border-color:var(--acc-l)}
+.chg{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px;font-size:14px}
+.from{background:#fef2f2;color:#7f1d1d;border-radius:6px;padding:1px 6px;overflow-wrap:anywhere}
+.to{background:#f0fdf4;color:#14532d;border-radius:6px;padding:1px 6px;overflow-wrap:anywhere}
+.thumb{max-height:72px;max-width:140px;border-radius:8px;border:1px solid var(--line);vertical-align:middle}
+.snap{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:1px solid var(--line)}
+.snap .thumb{max-height:140px;max-width:100%}
+.lfil{display:flex;gap:8px;flex-wrap:wrap}
+.lfil .in{flex:2;min-width:160px;width:auto}
+.lfil .sel{flex:1;min-width:140px;width:auto}
+.lr{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.lr:last-child{border-bottom:0}
+.lm{min-width:0;overflow-wrap:anywhere}

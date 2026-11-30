@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { hap, notify } from '../lib/feedback';
-import { copyText, copyImage, saveFile, removeMedia, slug, extOf } from '../lib/media';
+import { copyText, copyImage, saveFile, slug, extOf } from '../lib/media';
 import Act from './Act';
 import Modal from './Modal';
 import Editor from './Editor';
 import Users, { ROLE } from './Users';
+import History from './History';
+import Logs from './Logs';
 
 const TN = { text: 'Saved Reply', img: 'Image', vid: 'Video' };
 const byName = (a, b) => a.name.localeCompare(b.name);
@@ -98,6 +100,8 @@ export default function Workspace({ me, onSignOut }) {
   const [usersOpen, setUsersOpen] = useState(false);
   const [armed, setArmed] = useState(false);
   const [zoom, setZoom] = useState(null);
+  const [history, setHistory] = useState(null); // { noteId, title }
+  const [logsOpen, setLogsOpen] = useState(false);
   const detRef = useRef(null);
   const cancelRename = useRef(false);
 
@@ -234,15 +238,11 @@ export default function Workspace({ me, onSignOut }) {
   }
 
   async function doDeleteClient() {
-    const paths = notes
-      .filter((n) => n.client_id === cur)
-      .flatMap((n) => (n.blocks || []).map((b) => b.p));
     const { error } = await supabase.from('clients').delete().eq('id', cur);
     if (error) {
       notify('Could not delete the client.', 'err');
       return;
     }
-    removeMedia(paths);
     setDelClient(false);
     setClients((cs) => cs.filter((c) => c.id !== cur));
     setNotes((ns) => ns.filter((n) => n.client_id !== cur));
@@ -266,13 +266,11 @@ export default function Workspace({ me, onSignOut }) {
   }
 
   async function doDeleteNote() {
-    const paths = (note.blocks || []).map((b) => b.p);
     const { error } = await supabase.from('notes').delete().eq('id', note.id);
     if (error) {
       notify('Could not delete the note.', 'err');
       return;
     }
-    removeMedia(paths);
     setNotes((ns) => ns.filter((n) => n.id !== note.id));
     setArmed(false);
     setDetail(false);
@@ -346,8 +344,15 @@ export default function Workspace({ me, onSignOut }) {
           </div>
         </div>
         <div className="acts2">
-          {me.role === 'admin' && <button onClick={() => setUsersOpen(true)}>Manage Users</button>}
-          <button onClick={onSignOut}>Sign Out</button>
+          {me.role === 'admin' && (
+            <>
+              <button onClick={() => setUsersOpen(true)}>Manage Users</button>
+              <button onClick={() => setLogsOpen(true)}>Logs</button>
+            </>
+          )}
+          <button className="wide" onClick={onSignOut}>
+            Sign Out
+          </button>
         </div>
       </aside>
       <div className="scrim" onClick={() => setSide(false)} />
@@ -449,8 +454,18 @@ export default function Workspace({ me, onSignOut }) {
                 <div className="dh">
                   <div>
                     <h2>{note.title}</h2>
-                    <div className="meta">
-                      Last Updated By {note.updated_by_name || 'Unknown'} on {fmt(note.updated_at)}
+                    <div className="meta mrow">
+                      <span>
+                        Last Updated By {note.updated_by_name || 'Unknown'} on {fmt(note.updated_at)}
+                      </span>
+                      {can && (
+                        <button
+                          className="sm"
+                          onClick={() => setHistory({ noteId: note.id, title: note.title })}
+                        >
+                          Version History
+                        </button>
+                      )}
                     </div>
                   </div>
                   {can && (
@@ -525,6 +540,23 @@ export default function Workspace({ me, onSignOut }) {
 
       <Modal id="ud" open={usersOpen} onClose={() => setUsersOpen(false)}>
         {usersOpen && <Users me={me} onClose={() => setUsersOpen(false)} />}
+      </Modal>
+
+      <Modal id="lg2" open={logsOpen} onClose={() => setLogsOpen(false)}>
+        {logsOpen && <Logs onOpenNote={(n) => setHistory(n)} onClose={() => setLogsOpen(false)} />}
+      </Modal>
+
+      <Modal id="hd2" open={!!history} onClose={() => setHistory(null)}>
+        {history && (
+          <History
+            key={history.noteId}
+            noteId={history.noteId}
+            title={history.title}
+            canRestore={can && notes.some((n) => n.id === history.noteId)}
+            onRestored={(row) => setNotes((ns) => [row, ...ns.filter((n) => n.id !== row.id)])}
+            onClose={() => setHistory(null)}
+          />
+        )}
       </Modal>
 
       <Modal id="view" open={!!zoom} onClose={() => setZoom(null)}>
