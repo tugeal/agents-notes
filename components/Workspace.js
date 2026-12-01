@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { supabase } from '../lib/supabase';
+import { supabase, PROOF_BUCKET } from '../lib/supabase';
 import { hap, notify } from '../lib/feedback';
 import { copyText, copyImage, saveFile, slug, extOf } from '../lib/media';
 import Act from './Act';
@@ -10,6 +10,8 @@ import Editor from './Editor';
 import Users, { ROLE } from './Users';
 import History from './History';
 import Logs from './Logs';
+import ProofAdd from './ProofAdd';
+import { imagesFrom, signProofs, uploadProof } from '../lib/proof';
 
 const TN = { text: 'Saved Reply', img: 'Image', vid: 'Video' };
 const byName = (a, b) => a.name.localeCompare(b.name);
@@ -83,6 +85,7 @@ function Block({ b, i, title, onZoom }) {
 
 export default function Workspace({ me, onSignOut }) {
   const can = me.role === 'admin' || me.role === 'editor';
+  const isAdmin = me.role === 'admin';
   const [clients, setClients] = useState([]);
   const [notes, setNotes] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -102,14 +105,23 @@ export default function Workspace({ me, onSignOut }) {
   const [zoom, setZoom] = useState(null);
   const [history, setHistory] = useState(null); // { noteId, title }
   const [logsOpen, setLogsOpen] = useState(false);
+  const [proofs, setProofs] = useState([]);
+  const [proofOk, setProofOk] = useState(true); // false until the database update has been run
+  const [proofUrls, setProofUrls] = useState({});
+  const [pending, setPending] = useState(null); // { files, noteId, title }
+  const [armedProof, setArmedProof] = useState(null);
+  const [dropping, setDropping] = useState(false);
+  const proofInput = useRef(null);
+  const ctx = useRef({});
   const detRef = useRef(null);
   const cancelRename = useRef(false);
 
   // ---- data ----
   const load = useCallback(async () => {
-    const [c, n] = await Promise.all([
+    const [c, n, p] = await Promise.all([
       supabase.from('clients').select('*').order('name'),
       supabase.from('notes').select('*').order('updated_at', { ascending: false }),
+      supabase.from('note_proofs').select('*').order('created_at'),
     ]);
     if (c.error || n.error) {
       notify('Could not load your notes. Check your connection.', 'err');
@@ -117,6 +129,12 @@ export default function Workspace({ me, onSignOut }) {
     }
     setClients(c.data);
     setNotes(n.data);
+    if (p.error) {
+      setProofOk(false); // the Proof update has not been installed yet
+    } else {
+      setProofOk(true);
+      setProofs(p.data);
+    }
     setLoaded(true);
   }, []);
 
@@ -164,6 +182,50 @@ export default function Workspace({ me, onSignOut }) {
   const note = list.find((n) => n.id === sel) || list[0] || null;
   const shownClients = clients.filter((c) => c.name.toLowerCase().includes(cq.toLowerCase()));
   const countOf = (id) => notes.filter((n) => n.client_id === id).length;
+  const proofCount = (id) => proofs.filter((p) => p.note_id === id).length;
+  const noteProofs = note ? proofs.filter((p) => p.note_id === note.id) : [];
+  const proofKey = noteProofs.map((p) => p.path).join('|');
+
+  // Proof pictures are private, so each one needs a temporary link before it can be shown.
+  useEffect(() => {
+    const need = noteProofs.map((p) => p.path).filter((p) => !proofUrls[p]);
+    if (!need.length) return;
+    let live = true;
+    signProofs(need).then((m) => {
+      if (live) setProofUrls((u) => ({ ...u, ...m }));
+    });
+    return () => {
+      live = false;
+    };
+  }, [proofKey]);
+
+  useEffect(() => {
+    if (armedProof === null) return;
+    const t = setTimeout(() => setArmedProof(null), 3000);
+    return () => clearTimeout(t);
+  }, [armedProof]);
+
+  // Admin: pressing Ctrl+V on a note (outside any text box) offers to save the pasted screenshot as proof.
+  ctx.current = {
+    isAdmin,
+    noteId: note ? note.id : null,
+    title: note ? note.title : '',
+    blocked: !!(editor || delClient || usersOpen || logsOpen || history || pending || zoom),
+  };
+  useEffect(() => {
+    const f = (e) => {
+      const c = ctx.current;
+      if (!c.isAdmin || !c.noteId || c.blocked) return;
+      const t = document.activeElement;
+      if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+      const files = imagesFrom(e.clipboardData);
+      if (!files.length) return;
+      e.preventDefault();
+      setPending({ files, noteId: c.noteId, title: c.title });
+    };
+    document.addEventListener('paste', f);
+    return () => document.removeEventListener('paste', f);
+  }, []);
 
   useEffect(() => {
     setDraft(client ? client.name : '');
@@ -243,6 +305,7 @@ export default function Workspace({ me, onSignOut }) {
       notify('Could not delete the client.', 'err');
       return;
     }
+    dropProofs(notes.filter((n) => n.client_id === cur).map((n) => n.id));
     setDelClient(false);
     setClients((cs) => cs.filter((c) => c.id !== cur));
     setNotes((ns) => ns.filter((n) => n.client_id !== cur));
@@ -271,10 +334,60 @@ export default function Workspace({ me, onSignOut }) {
       notify('Could not delete the note.', 'err');
       return;
     }
+    dropProofs([note.id]);
     setNotes((ns) => ns.filter((n) => n.id !== note.id));
     setArmed(false);
     setDetail(false);
     notify('Note deleted');
+  }
+
+  async function addProof(files, noteId) {
+    const added = [];
+    for (const f of files) {
+      if (f.size > 10e6) {
+        notify('A screenshot is too large (max 10 MB).', 'err');
+        continue;
+      }
+      let path;
+      try {
+        path = await uploadProof(f, noteId);
+      } catch (e) {
+        notify('Could not upload the screenshot.', 'err');
+        continue;
+      }
+      const ins = await supabase.from('note_proofs').insert({ note_id: noteId, path }).select().single();
+      if (ins.error) {
+        supabase.storage.from(PROOF_BUCKET).remove([path]);
+        notify('Could not save the proof.', 'err');
+        continue;
+      }
+      added.push(ins.data);
+    }
+    if (added.length) {
+      setProofs((ps) => [...ps, ...added]);
+      notify(added.length === 1 ? 'Proof added' : `${added.length} proofs added`);
+    }
+    return added.length > 0;
+  }
+
+  async function removeProof(p) {
+    const { error } = await supabase.from('note_proofs').delete().eq('id', p.id);
+    setArmedProof(null);
+    if (error) {
+      notify('Could not remove the proof.', 'err');
+      return;
+    }
+    supabase.storage.from(PROOF_BUCKET).remove([p.path]);
+    setProofs((ps) => ps.filter((x) => x.id !== p.id));
+    notify('Proof removed');
+  }
+
+  // Tidy up proof files when a note or client is deleted (only admins are allowed to delete the files).
+  function dropProofs(ids) {
+    const gone = proofs.filter((p) => ids.includes(p.note_id));
+    if (!gone.length) return;
+    supabase.storage.from(PROOF_BUCKET).remove(gone.map((p) => p.path));
+    setProofs((ps) => ps.filter((p) => !ids.includes(p.note_id)));
   }
 
   // ---- screen ----
@@ -409,7 +522,10 @@ export default function Workspace({ me, onSignOut }) {
               className={`it${note && n.id === note.id ? ' on' : ''}`}
               onClick={() => openNote(n.id)}
             >
-              <b>{n.title}</b>
+              <div className="tl">
+                <b>{n.title}</b>
+                {proofCount(n.id) > 0 && <i className="tag ok">Confirmed</i>}
+              </div>
               <span>{txt(n)}</span>
             </button>
           ))}
@@ -455,6 +571,7 @@ export default function Workspace({ me, onSignOut }) {
                   <div>
                     <h2>{note.title}</h2>
                     <div className="meta mrow">
+                      {proofCount(note.id) > 0 && <span className="tag ok">Confirmed by Client</span>}
                       <span>
                         Last Updated By {note.updated_by_name || 'Unknown'} on {fmt(note.updated_at)}
                       </span>
@@ -494,6 +611,88 @@ export default function Workspace({ me, onSignOut }) {
                 ))}
                 {!(note.blocks || []).length && <div className="meta">No saved reply yet.</div>}
               </div>
+              {proofOk && (
+                <div className="proof">
+                  <div className="row">
+                    <span className="lbl">Proof</span>
+                    {isAdmin && (
+                      <button onClick={() => proofInput.current && proofInput.current.click()}>
+                        Add Screenshot
+                      </button>
+                    )}
+                  </div>
+                  <div className="meta">Screenshots of the client confirming this note.</div>
+                  {isAdmin && (
+                    <div
+                      className={`pz${dropping ? ' on' : ''}`}
+                      tabIndex={0}
+                      onPaste={(e) => {
+                        const f = imagesFrom(e.clipboardData);
+                        if (!f.length) return;
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setPending({ files: f, noteId: note.id, title: note.title });
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        setDropping(true);
+                      }}
+                      onDragLeave={() => setDropping(false)}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        setDropping(false);
+                        const f = imagesFrom(e.dataTransfer);
+                        if (f.length) setPending({ files: f, noteId: note.id, title: note.title });
+                      }}
+                    >
+                      Click here, then press Ctrl+V to paste a screenshot. You can also drop an image here.
+                    </div>
+                  )}
+                  <input
+                    ref={proofInput}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    hidden
+                    onChange={(e) => {
+                      const f = [...e.target.files];
+                      e.target.value = '';
+                      if (f.length) setPending({ files: f, noteId: note.id, title: note.title });
+                    }}
+                  />
+                  {noteProofs.length ? (
+                    <div className="pgrid">
+                      {noteProofs.map((p) => (
+                        <figure className="pi" key={p.id}>
+                          {proofUrls[p.path] ? (
+                            <img
+                              src={proofUrls[p.path]}
+                              alt="Client confirmation screenshot"
+                              onClick={() => setZoom(proofUrls[p.path])}
+                            />
+                          ) : (
+                            <div className="pload">Loading…</div>
+                          )}
+                          <figcaption className="meta">
+                            Added by {p.added_by_name || 'Unknown'} on {fmt(p.created_at)}
+                          </figcaption>
+                          {isAdmin && (
+                            <button
+                              className="sm dng"
+                              data-s={armedProof === p.id ? '1' : undefined}
+                              onClick={() => (armedProof === p.id ? removeProof(p) : setArmedProof(p.id))}
+                            >
+                              {armedProof === p.id ? 'Confirm Remove' : 'Remove'}
+                            </button>
+                          )}
+                        </figure>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="meta">No proof has been added yet.</div>
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <div className="empty">
@@ -555,6 +754,17 @@ export default function Workspace({ me, onSignOut }) {
             canRestore={can && notes.some((n) => n.id === history.noteId)}
             onRestored={(row) => setNotes((ns) => [row, ...ns.filter((n) => n.id !== row.id)])}
             onClose={() => setHistory(null)}
+          />
+        )}
+      </Modal>
+
+      <Modal id="pf" open={!!pending} onClose={() => setPending(null)}>
+        {pending && (
+          <ProofAdd
+            files={pending.files}
+            title={pending.title}
+            onConfirm={(files) => addProof(files, pending.noteId)}
+            onClose={() => setPending(null)}
           />
         )}
       </Modal>
